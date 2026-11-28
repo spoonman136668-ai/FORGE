@@ -204,6 +204,16 @@ window.km=Object.freeze({
   const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
   return ok&&!!row?.querySelector('.km-show-preview')&&!row.querySelector('.km-show-preview').disabled&&mediaReads===before&&!document.querySelector('.km-preview img')&&document.querySelector('.km-preview').hidden;
  },
+ async jpegFixture(){
+  // The browser encoder is used only to generate synthetic test input.
+  const canvas=document.createElement('canvas');canvas.width=2;canvas.height=2;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='rgb(21,180,160)';ctx.fillRect(0,0,2,2);
+  const uri=canvas.toDataURL('image/jpeg',1);
+  if(!uri.startsWith('data:image/jpeg;base64,'))throw Error('JPEG fixture encoder unavailable');
+  const bytes=Uint8Array.from(atob(uri.slice(23)),c=>c.charCodeAt(0));
+  if(bytes.length>8192||bytes[0]!==255||bytes[1]!==216)throw Error('JPEG fixture invalid');
+  return [...bytes];
+ },
  async previewClick(name,size,sender,valid){
   const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
   const button=row?.querySelector('.km-show-preview'),before=mediaReads;
@@ -220,7 +230,8 @@ window.km=Object.freeze({
   const canvas=document.createElement('canvas');canvas.width=2;canvas.height=2;
   const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
   const rgba=ctx.getImageData(0,0,2,2).data;
-  if(rgba.length!==16||!rgba.every((v,i)=>v===[21,180,160,255][i%4]))throw Error('preview pixel mismatch');
+  const jpeg=/\.(?:jpg|jpeg)$/i.test(name);
+  if(rgba.length!==16||!rgba.every((v,i)=>Math.abs(v-[21,180,160,255][i%4])<=(jpeg&&i%4!==3?5:0)))throw Error('preview pixel mismatch');
   return true;
  },
  async clearPreviewBy(action){

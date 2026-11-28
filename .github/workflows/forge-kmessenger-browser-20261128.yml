@@ -23,13 +23,13 @@ jobs:
           New-Item -ItemType Directory -Path $scratch | Out-Null
           "KM_SCRATCH=$scratch" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
           $root=Join-Path $scratch 'source'
-          $want='3af232b1fe5ae50f1b9834b39cdd141b8fa107b6'
+          $want='b3a716acd2afce0a6d7c93c23fc85443a5ec28a2'
           $env:GIT_TERMINAL_PROMPT='0'
           $remote=(& gh api 'repos/Kboomllc/K-Terminal/git/ref/heads/feature/k-messenger' --jq '.object.sha' 2>$null)
           if($LASTEXITCODE -ne 0 -or "$remote".Trim() -cne $want){throw 'KM_REF_DRIFT_OR_ACCESS'}
           & gh repo clone Kboomllc/K-Terminal $root -- -c core.autocrlf=false --quiet --depth 1 --single-branch --branch feature/k-messenger *> (Join-Path $scratch 'clone.log')
           if($LASTEXITCODE -ne 0){throw 'KM_PRIVATE_CLONE_FAIL'}
-          if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne 'd06876202d16c1877effc5a8cf4d6736cf732af3' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
+          if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne 'a08adf6dadd6e9807bf8a51a52bb67780c5ced14' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
           Write-Output 'KM_EXACT_SOURCE=PASS'
       - name: Checkout qualification harness only
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -196,16 +196,16 @@ jobs:
               & node browser-driver.mjs *> (Join-Path $scratch 'wire.log')
               $rc=$LASTEXITCODE
               $lines=Get-Content -LiteralPath (Join-Path $scratch 'wire.log')
-              foreach($line in $lines){if($line -cmatch '^KM_(?:BROWSER_(NATIVE_OWNER=PASS|DEBUG_LOOPBACK=PASS|LAUNCH_FAILURE kind=[A-Z]+ exit=-?[0-9]+|PROCESSES_STOPPED=PASS|CLEANUP_FAIL|FAILURE stage=[a-z]+ step=[a-z]+ line=[0-9]+ kind=[A-Za-z0-9_]+)|UI_(INDEPENDENT_IDENTITIES=PASS count=2|UNVERIFIED_AND_PLAINTEXT_DENIED=PASS|MUTUAL_SAS=PASS)|APP_MEDIA_(PREVIEW_RENDER=PASS pixels=4|PREVIEW_DENIAL=PASS count=2|PREVIEW_CUSTODY=PASS revocations=3|UI_DOWNLOAD=PASS bytes=(?:1024|65536)|RATE_PROBE exact=[0-9]+ masked=[0-9]+ limited=[0-9]+ other=[0-9]+|MASKED_RATE_LIMIT=PASS|RECEIVE_DIAG kind=[A-Z_]+ status=[0-9]+ header=-?[0-9]+ size=-?[0-9]+ coding=[A-Z]+ wire_match=[01]|RECEIVE_FRAME line=[0-9]+ column=[0-9]+ code=[A-Z_]+|BROWSER_ERROR kind=[A-Z_]+|PREFLIGHT=PASS denied=2 uploads=0|BASELINE=PASS|FORWARD=PASS bytes=1024|REVERSE=PASS bytes=65536|PROFILES_CLOSED=PASS modes=(?:graceful|recovered),(?:graceful|recovered)|POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3))$'){Write-Output $line}}
-              if($rc -ne 0 -or $lines -cnotcontains 'KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3' -or $lines -cnotcontains 'KM_BROWSER_PROCESSES_STOPPED=PASS'){throw 'KM_BROWSER_TRIAL_FAIL'}
+              foreach($line in $lines){if($line -cmatch '^KM_(?:BROWSER_(NATIVE_OWNER=PASS|DEBUG_LOOPBACK=PASS|LAUNCH_FAILURE kind=[A-Z]+ exit=-?[0-9]+|PROCESSES_STOPPED=PASS|CLEANUP_FAIL|FAILURE stage=[a-z]+ step=[a-z]+ line=[0-9]+ kind=[A-Za-z0-9_]+)|UI_(INDEPENDENT_IDENTITIES=PASS count=2|UNVERIFIED_AND_PLAINTEXT_DENIED=PASS|MUTUAL_SAS=PASS)|APP_MEDIA_(JPEG_RENDER=PASS pixels=4 tolerance=5|JPEG_DENIAL=PASS count=3|JPEG_CUSTODY=PASS revocations=2|PREVIEW_RENDER=PASS pixels=4|PREVIEW_DENIAL=PASS count=2|PREVIEW_CUSTODY=PASS revocations=3|UI_DOWNLOAD=PASS bytes=(?:1024|65536)|RATE_PROBE exact=[0-9]+ masked=[0-9]+ limited=[0-9]+ other=[0-9]+|MASKED_RATE_LIMIT=PASS|RECEIVE_DIAG kind=[A-Z_]+ status=[0-9]+ header=-?[0-9]+ size=-?[0-9]+ coding=[A-Z]+ wire_match=[01]|RECEIVE_FRAME line=[0-9]+ column=[0-9]+ code=[A-Z_]+|BROWSER_ERROR kind=[A-Z_]+|PREFLIGHT=PASS denied=2 uploads=0|BASELINE=PASS|FORWARD=PASS bytes=1024|REVERSE=PASS bytes=65536|PROFILES_CLOSED=PASS modes=(?:graceful|recovered),(?:graceful|recovered)|POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3 jpeg_pixels=4 jpeg_denied=3 jpeg_revocations=2))$'){Write-Output $line}}
+              if($rc -ne 0 -or $lines -cnotcontains 'KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3 jpeg_pixels=4 jpeg_denied=3 jpeg_revocations=2' -or $lines -cnotcontains 'KM_BROWSER_PROCESSES_STOPPED=PASS'){throw 'KM_BROWSER_TRIAL_FAIL'}
             }finally{Pop-Location}
           }finally{
             if($proc -and !$proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction Stop;$proc.WaitForExit(10000)|Out-Null}
             if($proc -and !$proc.HasExited){throw 'KM_FIXTURE_STOP_FAIL'}
             Write-Output 'KM_FIXTURE_PROCESS_STOPPED=PASS'
           }
-          if((& git -C $root rev-parse HEAD).Trim() -cne '3af232b1fe5ae50f1b9834b39cdd141b8fa107b6' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_FIXTURE_SOURCE_DRIFT'}
-            Write-Output 'KM_BROWSER_FIXTURE_ONLY=PASS;ATTACHMENT_AND_PNG_PREVIEW_BROWSER_ONLY;NO_PRODUCTION;NO_OS_CHANGE'
+          if((& git -C $root rev-parse HEAD).Trim() -cne 'b3a716acd2afce0a6d7c93c23fc85443a5ec28a2' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_FIXTURE_SOURCE_DRIFT'}
+            Write-Output 'KM_BROWSER_FIXTURE_ONLY=PASS;ATTACHMENT_PNG_JPEG_PREVIEW_BROWSER_ONLY;NO_PRODUCTION;NO_OS_CHANGE'
       - name: Erase only private scratch
         if: always()
         shell: pwsh

@@ -368,6 +368,33 @@ try{
  await previewTransfer('disguised-'+randomUUID()+'.png',disguised,false);
  await previewTransfer('oversized-'+randomUUID()+'.png',huge,false);
  console.log('KM_APP_MEDIA_PREVIEW_DENIAL=PASS count=2');
+ // Preserve all PNG controls, then extend the same real encrypted UI path
+ // to baseline JPEG. Lossy decoded color tolerance is frozen at 5/channel.
+ step='jpegfixture';
+ const jpeg=Uint8Array.from(await evaluate(at,'jpegFixture'));
+ assert(jpeg.length>32&&jpeg.length<=8192&&jpeg[0]===255&&jpeg[1]===216);
+ let frame=-1;
+ for(let pos=2;pos+4<=jpeg.length;){
+  assert.equal(jpeg[pos],255);const marker=jpeg[pos+1],n=jpeg[pos+2]*256+jpeg[pos+3];
+  assert(n>=2&&pos+2+n<=jpeg.length);
+  if(marker===192){frame=pos;break;}
+  assert.notEqual(marker,218);pos+=2+n;
+ }
+ assert(frame>=0,'baseline JPEG fixture required');
+ const jpegImage=await previewTransfer('verified-'+randomUUID()+'.jpg',jpeg,true);
+ step='jpegdismiss';assert.equal(await evaluate(bt,'clearPreviewBy','dismiss'),true);
+ console.log('KM_APP_MEDIA_JPEG_RENDER=PASS pixels=4 tolerance=5');
+ const overJpeg=jpeg.slice();overJpeg[frame+7]=8;overJpeg[frame+8]=1;
+ const progressive=jpeg.slice();progressive[frame+1]=194;
+ const metadata=Buffer.concat([jpeg.slice(0,2),Buffer.from([255,225,0,8,69,120,105,102,0,0]),jpeg.slice(2)]);
+ await previewTransfer('oversized-'+randomUUID()+'.jpg',overJpeg,false);
+ await previewTransfer('progressive-'+randomUUID()+'.jpeg',progressive,false);
+ await previewTransfer('metadata-'+randomUUID()+'.jpg',metadata,false);
+ console.log('KM_APP_MEDIA_JPEG_DENIAL=PASS count=3');
+ step='jpegrefresh';await until('previewrow',()=>evaluate(bt,'previewRow',jpegImage.name,jpegImage.size,a.user));
+ await wait(650);assert.equal(await evaluate(bt,'previewClick',jpegImage.name,jpegImage.size,a.user,true),true);
+ assert.equal(await evaluate(bt,'clearPreviewBy','refresh'),true);
+ console.log('KM_APP_MEDIA_JPEG_CUSTODY=PASS revocations=2');
  step='previewrefresh';await until('previewrow',()=>evaluate(bt,'previewRow',image.name,image.size,a.user));
  await wait(650);assert.equal(await evaluate(bt,'previewClick',image.name,image.size,a.user,true),true);
  assert.equal(await evaluate(bt,'clearPreviewBy','refresh'),true);
@@ -381,7 +408,7 @@ try{
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
  console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3');
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3 jpeg_pixels=4 jpeg_denied=3 jpeg_revocations=2');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));
