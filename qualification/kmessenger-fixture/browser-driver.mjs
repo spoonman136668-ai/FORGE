@@ -7,6 +7,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {existsSync,unlinkSync,mkdirSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {once} from 'node:events';
+import {deflateSync,crc32} from 'node:zlib';
 const port=Number(process.env.KM_FIXTURE_PORT);
 assert(Number.isInteger(port)&&port>1024&&port<65536);
 const base='http://127.0.0.1:'+port;
@@ -334,12 +335,53 @@ try{
  }
  await transfer(at,bt,a,b,1024);console.log('KM_APP_MEDIA_FORWARD=PASS bytes=1024');
  await transfer(bt,at,b,a,65536);console.log('KM_APP_MEDIA_REVERSE=PASS bytes=65536');
+ stage='preview';step='fixture';
+ // A fresh deterministic 2x2 RGBA PNG, CRCs and compressed scanlines
+ // generated using Node's pinned built-in zlib; no external content.
+ const chunk=(name,data)=>{
+  const type=Buffer.from(name,'ascii'),len=Buffer.alloc(4),crc=Buffer.alloc(4);
+  len.writeUInt32BE(data.length);crc.writeUInt32BE(crc32(Buffer.concat([type,data]))>>>0);
+  return Buffer.concat([len,type,data,crc]);
+ };
+ const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(2,0);ihdr.writeUInt32BE(2,4);ihdr[8]=8;ihdr[9]=6;
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.from([0,21,180,160,255,21,180,160,255,0,21,180,160,255,21,180,160,255]))),chunk('IEND',Buffer.alloc(0))]);
+ const huge=Buffer.from(png);huge.writeUInt32BE(2049,16);
+ const disguised=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2"/></svg>');
+ async function previewTransfer(name,bytes,valid){
+  step='previewsend';await wait(650);
+  const sent=await evaluate(at,'uiFileSend',room,name,[...bytes]);
+  assert(sent.id?.startsWith('$')&&sent.uploads===1);
+  const ciphertext=Uint8Array.from(sent.cipher);assert.equal(ciphertext.length,bytes.length);assert.notDeepEqual(ciphertext,Uint8Array.from(bytes));
+  const raw=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(sent.id),a.token);
+  assert.equal(raw.type,'m.room.encrypted');assert(!JSON.stringify(raw).includes(name)&&!JSON.stringify(raw).includes(sent.mxc));
+  const denied=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(sent.id),e.token,undefined,404);
+  assert.equal(denied.errcode,'M_NOT_FOUND');
+  await evaluate(bt,'waitMedia',room,sent.id);
+  step='previewrow';await until('previewrow',()=>evaluate(bt,'previewRow',name,bytes.length,a.user));
+  step='previewclick';await wait(650);
+  assert.equal(await evaluate(bt,'previewClick',name,bytes.length,a.user,valid),true);
+  return {name,size:bytes.length};
+ }
+ const image=await previewTransfer('verified-'+randomUUID()+'.png',png,true);
+ step='dismiss';assert.equal(await evaluate(bt,'clearPreviewBy','dismiss'),true);
+ console.log('KM_APP_MEDIA_PREVIEW_RENDER=PASS pixels=4');
+ await previewTransfer('disguised-'+randomUUID()+'.png',disguised,false);
+ await previewTransfer('oversized-'+randomUUID()+'.png',huge,false);
+ console.log('KM_APP_MEDIA_PREVIEW_DENIAL=PASS count=2');
+ step='previewrefresh';await until('previewrow',()=>evaluate(bt,'previewRow',image.name,image.size,a.user));
+ await wait(650);assert.equal(await evaluate(bt,'previewClick',image.name,image.size,a.user,true),true);
+ assert.equal(await evaluate(bt,'clearPreviewBy','refresh'),true);
+ step='previewclose';await until('previewrow',()=>evaluate(bt,'previewRow',image.name,image.size,a.user));
+ await wait(650);assert.equal(await evaluate(bt,'previewClick',image.name,image.size,a.user,true),true);
+ assert.equal(await evaluate(bt,'clearPreviewBy','close'),true);
+ assert.deepEqual(readdirSync(bb.downloadPath),[]);
+ console.log('KM_APP_MEDIA_PREVIEW_CUSTODY=PASS revocations=3');
  stage='close';step='wipe';
- assert.equal(await evaluate(at,'closeUI'),true);assert.equal(await evaluate(bt,'closeUI'),true);
+ assert.equal(await evaluate(at,'closeUI'),true);
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
  console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2');
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));

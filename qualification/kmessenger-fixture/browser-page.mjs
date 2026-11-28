@@ -10,6 +10,10 @@ import {preparePartnerClient} from './matrix-entry.mjs';
 let client,session,request,verifier,verification,view,mediaAudit,tamper;
 let uploadCount=0,tamperHits=0,downloadAudit=null,tamperExpected=null;
 const nativeFetch=fetch.bind(window);
+let mediaReads=0;
+const revoked=new Set();
+const revoke=URL.revokeObjectURL.bind(URL);
+URL.revokeObjectURL=url=>{if(revoked.size<32)revoked.add(url);return revoke(url);};
 async function observedFetch(input,init){
  const u=new URL(input);
  if(u.origin!==location.origin)throw Error('fixture destination denied');
@@ -21,6 +25,7 @@ async function observedFetch(input,init){
   return response;
  }
  const response=await nativeFetch(input,init);
+ if(u.pathname.startsWith('/_matrix/client/v1/media/download/'))mediaReads++;
  if(!tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
   const length=response.headers.get('content-length'),encoding=response.headers.get('content-encoding');
   const header=length===null?-1:/^\d{1,10}$/.test(length)?Number(length):-2;
@@ -192,6 +197,45 @@ window.km=Object.freeze({
   const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
   if(document.querySelector('.km-timeline img,.km-timeline video,.km-timeline iframe,.km-timeline a'))throw Error('unexpected inline attachment');
   return !!row?.querySelector('.km-download')&&!row.querySelector('.km-download').disabled;
+ },
+ async previewRow(name,size,sender){
+  const before=mediaReads;
+  const ok=await window.km.uiFileRow(name,size,sender);
+  const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
+  return ok&&!!row?.querySelector('.km-show-preview')&&!row.querySelector('.km-show-preview').disabled&&mediaReads===before&&!document.querySelector('.km-preview img')&&document.querySelector('.km-preview').hidden;
+ },
+ async previewClick(name,size,sender,valid){
+  const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
+  const button=row?.querySelector('.km-show-preview'),before=mediaReads;
+  if(!button||button.disabled)throw Error('preview UI unavailable');
+  button.click();
+  const status=valid?'Image preview requested':'Preview unavailable for this file. Download it instead.';
+  await until(()=>document.querySelector('.km-status')?.textContent===status);
+  if(mediaReads!==before+1)throw Error('preview read count');
+  if(!valid)return !document.querySelector('.km-preview img')&&document.querySelector('.km-preview').hidden&&!document.querySelector('.km-download').disabled;
+  const image=await until(()=>{
+   const i=document.querySelector('.km-preview img');return i?.complete&&i.naturalWidth>0?i:null;
+  });
+  if(!image.src.startsWith('blob:'+location.origin+'/')||image.alt!==name||image.naturalWidth!==2||image.naturalHeight!==2)throw Error('preview image mismatch');
+  const canvas=document.createElement('canvas');canvas.width=2;canvas.height=2;
+  const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+  const rgba=ctx.getImageData(0,0,2,2).data;
+  if(rgba.length!==16||!rgba.every((v,i)=>v===[21,180,160,255][i%4]))throw Error('preview pixel mismatch');
+  return true;
+ },
+ async clearPreviewBy(action){
+  const image=document.querySelector('.km-preview img'),url=image?.src;
+  if(!url||revoked.has(url))return false;
+  if(action==='dismiss'){
+   const button=[...document.querySelectorAll('.km-preview button')].find(b=>b.textContent==='Close preview');
+   if(!button)return false;button.click();
+  }else if(action==='refresh'){
+   const button=[...document.querySelectorAll('.km-actions button')].find(b=>b.textContent==='Refresh');
+   if(!button||button.disabled)return false;button.click();await until(()=>!button.disabled);
+  }else if(action==='close'){
+   if(!await window.km.closeUI())return false;
+  }else return false;
+  return revoked.has(url)&&!document.querySelector('.km-preview img')&&document.querySelector('.km-preview').hidden;
  },
  async uiFileDownload(name,size,sender){
   const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');

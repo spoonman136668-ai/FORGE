@@ -42,7 +42,7 @@ func main(){
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("Referrer-Policy","no-referrer")
   w.Header().Set("X-Content-Type-Options","nosniff")
-  w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+  w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; img-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
   // Attachment paths are explicitly limited to opaque upload and local-only
   // authenticated client download. Legacy download and remote MXC are denied.
   if r.URL.Path=="/_matrix/media/v3/upload" {
