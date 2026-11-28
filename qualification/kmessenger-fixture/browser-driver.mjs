@@ -148,7 +148,15 @@ async function startBrowser(origin,pin,name){
   assert(!nav.errorText,'navigation failed');
   async function evaluate(expression,timeout=150000){
    const r=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId,timeout);
-   assert(!r.exceptionDetails,'browser evaluation failed');return r.result.value;
+   if(r.exceptionDetails){
+    // Never print the exception, stack, expression, credentials or payload.
+    const desc=String(r.exceptionDetails.exception?.description??'');
+    let kind='UNKNOWN';
+    for(const [label,pattern] of [['WAIT',/bounded wait/],['ATTACHMENT',/invalid attachment/],['CHANGED',/attachment changed/],['UPLOAD',/attachment upload failed/],['DOWNLOAD',/attachment download failed/],['IDENTITY',/identity not ready|device not verified|partner not verified/],['MEMBERSHIP',/membership denied|room changed|room denied/],['SYNC',/session not ready/],['INTEGRITY',/hash|digest|checksum|decrypt/i],['KEY_EXPOSURE',/key material exposed/],['BUSY',/send busy/],['TIMEOUT',/TimeoutError|AbortError/]]){if(pattern.test(desc)){kind=label;break;}}
+    console.error('KM_APP_MEDIA_BROWSER_ERROR kind='+kind);
+    throw Error('browser evaluation failed');
+   }
+   return r.result.value;
   }
   for(let i=0;i<100;i++){if(await evaluate('Boolean(window.km)',15000))return {evaluate,close:()=>call('Target.closeTarget',{targetId})};await wait(150);}
   throw Error('browser bundle not ready');
@@ -258,10 +266,13 @@ try{
   const outside=await fetch(base+'/_matrix/client/v1/media/download/'+path+'?allow_remote=false',{redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+e.token}});
   assert.equal(outside.status,200);assert.deepEqual(new Uint8Array(await outside.arrayBuffer()),cipher);
   assert.deepEqual(await evaluate(to,'mediaRoutes',path),[401,404,404]);
-  step='receive';
+  step='waitmedia';
   await evaluate(to,'waitMedia',room,sent.id);
+  step='flip';
   assert.equal(await evaluate(to,'appTamper',room,sent.id,'flip'),true);
+  step='truncate';
   assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate'),true);
+  step='receive';
   const received=await evaluate(to,'appReceive',room,sent.id);
   assert.equal(received.name,name);assert.deepEqual(Uint8Array.from(received.bytes),bytes);
  }

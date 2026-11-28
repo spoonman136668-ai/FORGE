@@ -8,7 +8,7 @@ import {VerificationPhase} from 'matrix-js-sdk/lib/crypto-api/verification.js';
 import {mountConversation} from './conversation-view.mjs';
 import {preparePartnerClient} from './matrix-entry.mjs';
 let client,session,request,verifier,verification,view,mediaAudit,tamper;
-let uploadCount=0;
+let uploadCount=0,tamperHits=0;
 const nativeFetch=fetch.bind(window);
 async function observedFetch(input,init){
  const u=new URL(input);
@@ -24,6 +24,7 @@ async function observedFetch(input,init){
  if(tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
   if(response.status!==200)throw Error('missing tamper positive control');
   const bytes=new Uint8Array(await response.arrayBuffer());
+  tamperHits++;
   if(tamper==='flip'){bytes[0]^=1;return new Response(bytes);}
   if(tamper==='truncate')return new Response(bytes.slice(0,-1));
  }
@@ -172,7 +173,10 @@ window.km=Object.freeze({
  },
  async appTamper(room,id,mode){
   tamper=mode;
-  try{await session.readAttachment(room,id);return false;}catch{return true;}finally{tamper=undefined;}
+  const before=tamperHits;
+  try{await session.readAttachment(room,id);return false;}
+  catch{return tamperHits===before+1;}
+  finally{tamper=undefined;}
  },
  async appReceive(room,id){
   const result=await session.readAttachment(room,id);
