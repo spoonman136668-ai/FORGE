@@ -263,6 +263,7 @@ try{
   assert.equal(denied.errcode,'M_NOT_FOUND');assert.deepEqual(Object.keys(denied).sort(),['errcode','error']);
   step='mediaaccess';
   const path=sent.mxc.slice(6);
+  await wait(650);
   const outside=await fetch(base+'/_matrix/client/v1/media/download/'+path+'?allow_remote=false',{redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+e.token}});
   assert.equal(outside.status,200);assert.deepEqual(new Uint8Array(await outside.arrayBuffer()),cipher);
   assert.deepEqual(await evaluate(to,'mediaRoutes',path),[401,404,404]);
@@ -292,12 +293,25 @@ try{
   }
   // Extra positive before the frozen corruption controls; the original
   // positive after both negatives remains mandatory.
-  step='positivebefore';await receive();
-  step='flip';
-  assert.equal(await evaluate(to,'appTamper',room,sent.id,'flip'),true);
-  step='truncate';
-  assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate'),true);
-  step='receive';await receive();
+  // Pace independent positive and negative media reads at the pinned
+  // fixture's 500 ms cooloff, not by disabling the rate limiter or retrying.
+  step='positivebefore';await wait(650);await receive();
+  step='flip';await wait(650);
+  assert.equal(await evaluate(to,'appTamper',room,sent.id,'flip',size,digest),true);
+  step='truncate';await wait(650);
+  assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate',size,digest),true);
+  step='receive';await wait(650);await receive();
+  if(size===1024){
+   step='rateprobe';
+   const probe=await evaluate(to,'rateProbe',path,receiver.token,digest);
+   assert.equal(probe.warm,'EXACT');assert.equal(probe.recovery,'EXACT');
+   for(const k of ['exact','masked','limited','other'])assert(Number.isSafeInteger(probe[k])&&probe[k]>=0&&probe[k]<=7);
+   assert.equal(probe.exact+probe.masked+probe.limited+probe.other,7);
+   console.log('KM_APP_MEDIA_RATE_PROBE exact='+probe.exact+' masked='+probe.masked+' limited='+probe.limited+' other='+probe.other);
+   assert.equal(probe.other,0);assert(probe.masked>=1,'expected pinned upstream masked limit');
+   console.log('KM_APP_MEDIA_MASKED_RATE_LIMIT=PASS');
+   await wait(650);
+  }
  }
  await transfer(at,bt,a,b,1024);console.log('KM_APP_MEDIA_FORWARD=PASS bytes=1024');
  await transfer(bt,at,b,a,65536);console.log('KM_APP_MEDIA_REVERSE=PASS bytes=65536');
@@ -306,7 +320,7 @@ try{
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
  console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2');
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));

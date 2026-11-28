@@ -8,7 +8,7 @@ import {VerificationPhase} from 'matrix-js-sdk/lib/crypto-api/verification.js';
 import {mountConversation} from './conversation-view.mjs';
 import {preparePartnerClient} from './matrix-entry.mjs';
 let client,session,request,verifier,verification,view,mediaAudit,tamper;
-let uploadCount=0,tamperHits=0,downloadAudit=null;
+let uploadCount=0,tamperHits=0,downloadAudit=null,tamperExpected=null;
 const nativeFetch=fetch.bind(window);
 async function observedFetch(input,init){
  const u=new URL(input);
@@ -39,6 +39,8 @@ async function observedFetch(input,init){
  if(tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
   if(response.status!==200)throw Error('missing tamper positive control');
   const bytes=new Uint8Array(await response.arrayBuffer());
+  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  if(bytes.length!==tamperExpected?.size||digest!==tamperExpected.digest)throw Error('missing exact tamper positive control');
   tamperHits++;
   if(tamper==='flip'){bytes[0]^=1;return new Response(bytes);}
   if(tamper==='truncate')return new Response(bytes.slice(0,-1));
@@ -186,12 +188,38 @@ window.km=Object.freeze({
   const status=async path=>(await nativeFetch(location.origin+path,{redirect:'error',cache:'no-store',credentials:'omit'})).status;
   return [await status('/_matrix/client/v1/media/download/'+path+'?allow_remote=false'),await status('/_matrix/media/v3/download/'+path),await status('/_matrix/client/v1/media/download/other.invalid/fake?allow_remote=false')];
  },
- async appTamper(room,id,mode){
-  tamper=mode;
+ async appTamper(room,id,mode,size,digest){
+  tamper=mode;tamperExpected={size,digest};
   const before=tamperHits;
   try{await session.readAttachment(room,id);return false;}
   catch{return tamperHits===before+1;}
-  finally{tamper=undefined;}
+  finally{tamper=undefined;tamperExpected=null;}
+ },
+ // Bounded test-only saturation probe against the local authenticated
+ // media endpoint, never retries or changes the actual session adapter.
+ async rateProbe(path,token,expectedDigest){
+  if(!/^km-fixture\.invalid\/[A-Za-z0-9_-]{1,128}$/.test(path))throw Error('fixture scope');
+  const url=location.origin+'/_matrix/client/v1/media/download/'+path+'?allow_remote=false';
+  async function one(){
+   const r=await nativeFetch(url,{method:'GET',redirect:'error',cache:'no-store',credentials:'omit',headers:{authorization:'Bearer '+token}});
+   const data=new Uint8Array(await r.arrayBuffer());
+   if(data.length>65536)throw Error('fixture response bound');
+   const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].map(b=>b.toString(16).padStart(2,'0')).join('');
+   if(r.status===200&&digest===expectedDigest)return 'EXACT';
+   if(!r.headers.get('content-type')?.includes('application/json')||data.length>4096)return 'OTHER';
+   let j;try{j=JSON.parse(new TextDecoder().decode(data));}catch{return 'OTHER';}
+   const body=j.JSON??j.json??j,code=j.Code??j.code??r.status;
+   if(body?.errcode==='M_LIMIT_EXCEEDED'&&code===429&&r.status===200)return 'MASKED_LIMIT';
+   if(body?.errcode==='M_LIMIT_EXCEEDED'&&r.status===429)return 'LIMIT';
+   return 'OTHER';
+  }
+  await delay(650);
+  const warm=await one();
+  if(warm!=='EXACT')throw Error('rate probe warm control failed');
+  const burst=await Promise.all(Array.from({length:7},()=>one()));
+  await delay(650);
+  const recovery=await one();
+  return {warm,exact:burst.filter(x=>x==='EXACT').length,masked:burst.filter(x=>x==='MASKED_LIMIT').length,limited:burst.filter(x=>x==='LIMIT').length,other:burst.filter(x=>x==='OTHER').length,recovery};
  },
  async appReceive(room,id,expectedDigest){
   downloadAudit=null;
