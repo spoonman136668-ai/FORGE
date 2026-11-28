@@ -36,13 +36,26 @@ func main(){
  origin:="https://"+l.Addr().String()
  rp:=httputil.NewSingleHostReverseProxy(upstream)
  rp.Transport=&http.Transport{Proxy:nil,DialContext:(&net.Dialer{Timeout:5*time.Second}).DialContext,ResponseHeaderTimeout:45*time.Second}
- rp.ModifyResponse=func(r *http.Response)error{if r.StatusCode>=300&&r.StatusCode<400{return fmt.Errorf("redirect denied")};return nil}
+ rp.ModifyResponse=func(r *http.Response)error{if r.StatusCode>=300&&r.StatusCode<400{return fmt.Errorf("redirect denied")};r.Header.Set("Cache-Control","no-store");return nil}
  h:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if r.Host!=l.Addr().String(){http.Error(w,"denied",421);return}
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("Referrer-Policy","no-referrer")
   w.Header().Set("X-Content-Type-Options","nosniff")
   w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+  // Attachment paths are explicitly limited to opaque upload and local-only
+  // authenticated client download. Legacy download and remote MXC are denied.
+  if r.URL.Path=="/_matrix/media/v3/upload" {
+   if r.Method!="POST"||r.URL.RawQuery!=""||r.Header.Get("Content-Type")!="application/octet-stream"||!strings.HasPrefix(r.Header.Get("Authorization"),"Bearer "){http.Error(w,"denied",403);return}
+   r.Body=http.MaxBytesReader(w,r.Body,4*1024*1024)
+   rp.ServeHTTP(w,r);return
+  }
+  if strings.HasPrefix(r.URL.Path,"/_matrix/client/v1/media/"){
+   parts:=strings.Split(r.URL.Path,"/")
+   q:=r.URL.Query()
+   if r.Method!="GET"||len(parts)!=8||parts[5]!="download"||parts[6]!="km-fixture.invalid"||parts[7]==""||len(q)!=1||len(q["allow_remote"])!=1||q.Get("allow_remote")!="false"{http.NotFound(w,r);return}
+   rp.ServeHTTP(w,r);return
+  }
   if strings.HasPrefix(r.URL.Path,"/_matrix/client/"){
    if r.URL.Query().Has("access_token"){http.Error(w,"denied",403);return}
    rp.ServeHTTP(w,r);return

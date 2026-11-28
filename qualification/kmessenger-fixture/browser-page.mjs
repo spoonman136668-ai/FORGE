@@ -1,16 +1,38 @@
 // Test-only instrumentation of the unchanged browser session factory.
 import {createClient,MatrixEvent} from 'matrix-js-sdk';
 import {Attachment,EncryptedAttachment} from '@matrix-org/matrix-sdk-crypto-wasm';
+import {createAttachmentCodec} from './attachment-policy.mjs';
 import {OnlySignedDevicesIsolationMode} from 'matrix-js-sdk/lib/crypto-api/index.js';
 import {createBrowserSessionFactory} from './client-lifecycle.mjs';
 import {VerificationPhase} from 'matrix-js-sdk/lib/crypto-api/verification.js';
 import {mountConversation} from './conversation-view.mjs';
 import {preparePartnerClient} from './matrix-entry.mjs';
-let client,session,request,verifier,verification,view,mediaOut,mediaIn;
+let client,session,request,verifier,verification,view,mediaAudit,tamper;
+let uploadCount=0;
+const nativeFetch=fetch.bind(window);
+async function observedFetch(input,init){
+ const u=new URL(input);
+ if(u.origin!==location.origin)throw Error('fixture destination denied');
+ if(u.pathname==='/_matrix/media/v3/upload'){
+  if(init.method!=='POST'||u.search||init.headers['content-type']!=='application/octet-stream'||!(init.body instanceof Uint8Array))throw Error('unexpected upload');
+  uploadCount++;const cipher=[...init.body];
+  const response=await nativeFetch(input,init);
+  if(response.status===200)mediaAudit={cipher,mxc:(await response.clone().json()).content_uri};
+  return response;
+ }
+ const response=await nativeFetch(input,init);
+ if(tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
+  if(response.status!==200)throw Error('missing tamper positive control');
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  if(tamper==='flip'){bytes[0]^=1;return new Response(bytes);}
+  if(tamper==='truncate')return new Response(bytes.slice(0,-1));
+ }
+ return response;
+}
 const make=()=>createBrowserSessionFactory({
  createClient:opts=>{client=createClient({...opts,verificationMethods:['m.sas.v1']});return client;},
- OnlySignedDevicesIsolationMode,
- environment:{origin:location.origin,secureContext:isSecureContext,locks:navigator.locks,indexedDB,fetchFn:fetch.bind(window)}
+ OnlySignedDevicesIsolationMode,attachmentCodec:createAttachmentCodec({Attachment,EncryptedAttachment}),
+ environment:{origin:location.origin,secureContext:isSecureContext,locks:navigator.locks,indexedDB,fetchFn:observedFetch}
 });
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn){for(let i=0;i<300;i++){const r=await fn();if(r)return r;await delay(200);}throw Error('bounded wait');}
@@ -126,45 +148,36 @@ window.km=Object.freeze({
   try{await session.readTextHistory(room);}catch(e){read=e?.message==='membership denied';}
   return send&&read;
  },
- // Test-only attachment primitive and SDK event path; not exposed by app session.
- async encryptMedia(bytes){
-  const raw=Uint8Array.from(bytes);
-  if(!raw.length||raw.length>65536)throw Error('fixture size');
-  const enc=Attachment.encrypt(raw);
-  try{
-   const meta=JSON.parse(enc.mediaEncryptionInfo);
-   if(meta.v!=='v2'||meta.key?.alg!=='A256CTR'||!meta.hashes?.sha256)throw Error('invalid v2 descriptor');
-   mediaOut=meta;return [...enc.encryptedData];
-  }finally{enc.free();raw.fill(0);}
+ async appDenied(room,expected){
+  const before=uploadCount;
+  try{await session.sendAttachment(room,'denied.bin',new Uint8Array([1]));return false;}
+  catch(e){return e?.message===expected&&uploadCount===before;}
  },
- async sendMedia(room,mxc,name,size){
-  if(!mediaOut||!/^mxc:\/\/km-fixture\.invalid\/[A-Za-z0-9_-]+$/.test(mxc))throw Error('invalid fixture upload');
-  // Independently recheck existing app room policy via verified history.
-  await session.readTextHistory(room);
-  const meta=mediaOut;mediaOut=undefined;
-  const sent=await client.sendMessage(room,{msgtype:'m.file',body:name,filename:name,info:{size,mimetype:'application/octet-stream'},file:{...meta,url:mxc}});
-  return sent.event_id;
+ async appSend(room,name,bytes){
+  const before=uploadCount;mediaAudit=undefined;
+  const sent=await session.sendAttachment(room,name,Uint8Array.from(bytes));
+  if(!mediaAudit||uploadCount!==before+1)throw Error('upload missing');
+  const result={id:sent.event_id,uploads:uploadCount-before,...mediaAudit};mediaAudit=undefined;return result;
  },
- async receiveMedia(room,id,sender,name,size,mxc){
-  await session.readTextHistory(room);
-  const event=await until(()=>{
+ async waitMedia(room,id){
+  await until(()=>{
    const e=client.getRoom(room)?.getLiveTimeline().getEvents().find(x=>x.getId()===id);
-   return e?.getType()==='m.room.message'&&!e.isDecryptionFailure()?e:null;
-  });
-  const content=event.getContent(),shield=await client.getCrypto().getEncryptionInfoForEvent(event);
-  if(event.getWireType()!=='m.room.encrypted'||event.getSender()!==sender||shield?.shieldColour!==0||shield.shieldReason!==null||content.msgtype!=='m.file'||content.body!==name||content.filename!==name||content.info?.size!==size||content.file?.url!==mxc||content.file?.v!=='v2'||content.url!==undefined)throw Error('untrusted descriptor');
-  const {url,...meta}=content.file;mediaIn=meta;return true;
+   return e?.getType()==='m.room.message'&&!e.isDecryptionFailure()&&!e.isBeingDecrypted();
+  });return true;
  },
- async tamperMedia(bytes){
-  if(!mediaIn)throw Error('missing descriptor');
-  const encrypted=new EncryptedAttachment(Uint8Array.from(bytes),JSON.stringify(mediaIn));
-  try{try{Attachment.decrypt(encrypted);return false;}catch{return true;}}
-  finally{encrypted.free();}
+ async mediaRoutes(path){
+  // Actual HTTPS fixture gateway. No credentials or remote media fetching.
+  const status=async path=>(await nativeFetch(location.origin+path,{redirect:'error',cache:'no-store',credentials:'omit'})).status;
+  return [await status('/_matrix/client/v1/media/download/'+path+'?allow_remote=false'),await status('/_matrix/media/v3/download/'+path),await status('/_matrix/client/v1/media/download/other.invalid/fake?allow_remote=false')];
  },
- async decryptMedia(bytes){
-  if(!mediaIn)throw Error('missing descriptor');
-  const encrypted=new EncryptedAttachment(Uint8Array.from(bytes),JSON.stringify(mediaIn));mediaIn=undefined;
-  try{return [...Attachment.decrypt(encrypted)];}finally{encrypted.free();}
+ async appTamper(room,id,mode){
+  tamper=mode;
+  try{await session.readAttachment(room,id);return false;}catch{return true;}finally{tamper=undefined;}
+ },
+ async appReceive(room,id){
+  const result=await session.readAttachment(room,id);
+  if(Object.keys(result).sort().join(',')!=='bytes,name')throw Error('key material exposed');
+  return {name:result.name,bytes:[...result.bytes]};
  },
  async close(){session.close();return session.state()==='CLOSED';}
 });

@@ -227,64 +227,52 @@ try{
  assert.equal(await evaluate(at,'unverified',room),true);
  assert.equal(await evaluate(bt,'unverified',room),true);
  assert.equal(await evaluate(at,'plainDenied',plain),true);
+ assert.equal(await evaluate(at,'appDenied',room,'partner not verified'),true);
+ assert.equal(await evaluate(at,'appDenied',plain,'encryption required'),true);
  console.log('KM_UI_UNVERIFIED_AND_PLAINTEXT_DENIED=PASS');
+ console.log('KM_APP_MEDIA_PREFLIGHT=PASS denied=2 uploads=0');
  stage='verify';await verify(at,bt,a,b);console.log('KM_UI_MUTUAL_SAS=PASS');
  stage='ui';step='mount';
  await Promise.all([evaluate(at,'mount',room),evaluate(bt,'mount',room)]);
  stage='media';step='baseline';
- await exchange(at,bt,a,b,e,room,'KM_MEDIA_BASELINE_'+randomUUID());
- console.log('KM_MEDIA_BASELINE=PASS');
+ await exchange(at,bt,a,b,e,room,'KM_APP_MEDIA_BASELINE_'+randomUUID());
+ console.log('KM_APP_MEDIA_BASELINE=PASS');
  async function transfer(from,to,sender,receiver,size){
-  step='encrypt';
-  const marker='KM_MEDIA_'+randomUUID();
+  step='appsend';
+  const marker='KM_APP_MEDIA_'+randomUUID(),name=marker+'.bin';
   const bytes=Uint8Array.from(randomBytes(size));bytes.set(new TextEncoder().encode(marker));
-  const cipher=Uint8Array.from(await evaluate(from,'encryptMedia',[...bytes]));
-  assert.equal(cipher.length,bytes.length);assert.notDeepEqual(cipher,bytes);
+  const sent=await evaluate(from,'appSend',room,name,[...bytes]);
+  assert(sent.id?.startsWith('$'));assert.equal(sent.uploads,1);
+  const cipher=Uint8Array.from(sent.cipher);
+  assert.equal(cipher.length,size);assert.notDeepEqual(cipher,bytes);
   assert(!Buffer.from(cipher).includes(Buffer.from(marker)));
-  const again=Uint8Array.from(await evaluate(from,'encryptMedia',[...bytes]));
-  assert.notDeepEqual(cipher,again);
-  // Upload only the second independent encrypted result. Key and filename stay
-  // inside sender browser, not in upload request, URL or driver response.
-  step='upload';
-  const upload=await fetch(base+'/_matrix/media/v3/upload',{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+sender.token,'content-type':'application/octet-stream'},body:again});
-  assert.equal(upload.status,200);
-  const {content_uri:mxc}=await upload.json();
-  assert(/^mxc:\/\/km-fixture\.invalid\/[A-Za-z0-9_-]+$/.test(mxc));
-  step='event';
-  const id=await evaluate(from,'sendMedia',room,mxc,marker,size);
-  assert(typeof id==='string'&&id.startsWith('$'));
-  const raw=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(id),sender.token);
+  assert(/^mxc:\/\/km-fixture\.invalid\/[A-Za-z0-9_-]+$/.test(sent.mxc));
+  step='serverevent';
+  const raw=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(sent.id),sender.token);
   assert.equal(raw.type,'m.room.encrypted');
-  assert(!JSON.stringify(raw).includes(marker)&&!JSON.stringify(raw).includes(mxc));
-  const denied=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(id),e.token,undefined,404);
+  assert(!JSON.stringify(raw).includes(marker)&&!JSON.stringify(raw).includes(sent.mxc));
+  const denied=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(sent.id),e.token,undefined,404);
   assert.equal(denied.errcode,'M_NOT_FOUND');assert.deepEqual(Object.keys(denied).sort(),['errcode','error']);
-  step='download';
-  const url=base+'/_matrix/client/v1/media/download/'+mxc.slice('mxc://'.length)+'?allow_remote=false';
-  const noauth=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
-  assert.equal(noauth.status,401);
-  const result=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+receiver.token}});
-  assert.equal(result.status,200);const downloaded=new Uint8Array(await result.arrayBuffer());
-  assert.deepEqual(downloaded,again);
-  // Matrix media authorization is not room authorization. A signed-in outsider
-  // with a known MXC may retrieve ciphertext, but not its encrypted event/key.
-  const outside=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+e.token}});
-  assert.equal(outside.status,200);assert.deepEqual(new Uint8Array(await outside.arrayBuffer()),again);
-  step='receiver';
-  await evaluate(to,'receiveMedia',room,id,sender.user,marker,size,mxc);
-  const mutated=Uint8Array.from(downloaded);mutated[0]^=1;
-  assert.equal(await evaluate(to,'tamperMedia',[...mutated]),true);
-  assert.equal(await evaluate(to,'tamperMedia',[...downloaded.slice(0,-1)]),true);
-  const recovered=Uint8Array.from(await evaluate(to,'decryptMedia',[...downloaded]));
-  assert.deepEqual(recovered,bytes);
+  step='mediaaccess';
+  const path=sent.mxc.slice(6);
+  const outside=await fetch(base+'/_matrix/client/v1/media/download/'+path+'?allow_remote=false',{redirect:'error',signal:AbortSignal.timeout(20000),headers:{authorization:'Bearer '+e.token}});
+  assert.equal(outside.status,200);assert.deepEqual(new Uint8Array(await outside.arrayBuffer()),cipher);
+  assert.deepEqual(await evaluate(to,'mediaRoutes',path),[401,404,404]);
+  step='receive';
+  await evaluate(to,'waitMedia',room,sent.id);
+  assert.equal(await evaluate(to,'appTamper',room,sent.id,'flip'),true);
+  assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate'),true);
+  const received=await evaluate(to,'appReceive',room,sent.id);
+  assert.equal(received.name,name);assert.deepEqual(Uint8Array.from(received.bytes),bytes);
  }
- await transfer(at,bt,a,b,1024);console.log('KM_MEDIA_FORWARD=PASS bytes=1024');
- await transfer(bt,at,b,a,65536);console.log('KM_MEDIA_REVERSE=PASS bytes=65536');
+ await transfer(at,bt,a,b,1024);console.log('KM_APP_MEDIA_FORWARD=PASS bytes=1024');
+ await transfer(bt,at,b,a,65536);console.log('KM_APP_MEDIA_REVERSE=PASS bytes=65536');
  stage='close';step='wipe';
  assert.equal(await evaluate(at,'closeUI'),true);assert.equal(await evaluate(bt,'closeUI'),true);
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
- console.log('KM_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_MEDIA_PRIMITIVES=PASS directions=2 tamper_denied=4 unauth_denied=2 outsider_event_denied=2');
+ console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));
