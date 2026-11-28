@@ -23,13 +23,13 @@ jobs:
           New-Item -ItemType Directory -Path $scratch | Out-Null
           "KM_SCRATCH=$scratch" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
           $root=Join-Path $scratch 'source'
-          $want='c807c0038ef4a3d908a128b12ed70d4c0b4d3b88'
+          $want='c881354e51aa8fe4f1d4a40efebf08ddf9cb5dc7'
           $env:GIT_TERMINAL_PROMPT='0'
           $remote=(& gh api 'repos/Kboomllc/K-Terminal/git/ref/heads/feature/k-messenger' --jq '.object.sha' 2>$null)
           if($LASTEXITCODE -ne 0 -or "$remote".Trim() -cne $want){throw 'KM_REF_DRIFT_OR_ACCESS'}
           & gh repo clone Kboomllc/K-Terminal $root -- -c core.autocrlf=false --quiet --depth 1 --single-branch --branch feature/k-messenger *> (Join-Path $scratch 'clone.log')
           if($LASTEXITCODE -ne 0){throw 'KM_PRIVATE_CLONE_FAIL'}
-          if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne '6bcda8b9429f635b881302eda4a052986fd973b3' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
+          if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne '436d86b78cd10a77dd3b54b16d0def6c9a73a001' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
           Write-Output 'KM_EXACT_SOURCE=PASS'
       - name: Existing pinned Go toolchain
         uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
@@ -41,7 +41,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $root=Join-Path $env:KM_SCRATCH 'source'
-          $want='c807c0038ef4a3d908a128b12ed70d4c0b4d3b88'
+          $want='c881354e51aa8fe4f1d4a40efebf08ddf9cb5dc7'
           $env:GOTOOLCHAIN='local';$env:GOTELEMETRY='off';$env:CGO_ENABLED='0';$env:K_TERMINAL_EXECUTION_MODE='PAPER';$env:PYTHONDONTWRITEBYTECODE='1'
           foreach($n in @('COINBASE_API_KEY','COINBASE_API_SECRET','CDP_API_KEY_NAME','CDP_API_KEY_PRIVATE_KEY','K_TERMINAL_API_KEY','K_TERMINAL_API_SECRET','ALERTS_PUBLISH_TOKEN','OPS_WORKER_TOKEN','KT_STATE_FILE','OPS_TOTP_KEY_FILE','OPS_DEVICES_FILE','OPS_SWITCH_FILE','OPS_JOURNAL_KEY','OPS_LOCAL_SWITCH_FILE','ALERTS_DATA_DIR')){if([Environment]::GetEnvironmentVariable($n)){throw 'KM_RUNTIME_ENV_BLOCKED'}}
           foreach($v in @(Get-ChildItem Env: | Where-Object {$_.Name -match '^(?i:NPM_CONFIG_|NODE_AUTH_TOKEN$|NPM_TOKEN$|NODE_OPTIONS$|GH_TOKEN$|GITHUB_TOKEN$|GH_ENTERPRISE_TOKEN$|GITHUB_ENTERPRISE_TOKEN$|OPENAI_API_KEY$|ANTHROPIC_API_KEY$|OPENROUTER_API_KEY$|GEMINI_API_KEY$|AZURE_OPENAI_API_KEY$|NODE_EXTRA_CA_CERTS$|NODE_TLS_REJECT_UNAUTHORIZED$)'})){Remove-Item -LiteralPath ('Env:'+$v.Name)}
@@ -130,7 +130,7 @@ jobs:
               Check 'KM_FINAL_LOCK' 'node' @('verify-lock.mjs')
               if((Get-FileHash -LiteralPath 'package-lock.json' -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a8e5789f289a3c357d41084a7b9655b5eb4d942614c42b49a9ca399fa3eb97b3'){throw 'KM_FINAL_LOCK_DRIFT'}
               Check 'KM_FINAL_MESSENGER_SYNTAX' 'npm.cmd' @('run','check')
-              Check 'KM_FINAL_MESSENGER_TESTS' 'node' @('--test','--test-reporter=tap','mailbox.test.mjs','crypto-policy.test.mjs','client-lifecycle.test.mjs','verify-lock.test.mjs','receive-policy.test.mjs','conversation.test.mjs','attachment-policy.test.mjs') 50
+              Check 'KM_FINAL_MESSENGER_TESTS' 'node' @('--test','--test-reporter=tap','mailbox.test.mjs','crypto-policy.test.mjs','client-lifecycle.test.mjs','verify-lock.test.mjs','receive-policy.test.mjs','conversation.test.mjs','attachment-policy.test.mjs') 54
               Check 'KM_FINAL_LOCKED_INSTALL' 'npm.cmd' @('ci','--ignore-scripts','--no-audit','--no-fund')
               Check 'KM_FINAL_WASM' 'node' @('qualify-wasm.mjs')
             }finally{Pop-Location}
