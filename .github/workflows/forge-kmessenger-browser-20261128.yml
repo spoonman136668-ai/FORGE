@@ -27,17 +27,40 @@ jobs:
           $env:GIT_TERMINAL_PROMPT='0'
           $remote=(& gh api 'repos/Kboomllc/K-Terminal/git/ref/heads/feature/k-messenger' --jq '.object.sha' 2>$null)
           if($LASTEXITCODE -ne 0 -or "$remote".Trim() -cne $want){throw 'KM_REF_DRIFT_OR_ACCESS'}
-          & gh repo clone Kboomllc/K-Terminal $root -- -c core.autocrlf=false --quiet --depth 1 --single-branch --branch feature/k-messenger *> (Join-Path $scratch 'clone.log')
-          if($LASTEXITCODE -ne 0){
-            $raw=Get-Content -LiteralPath (Join-Path $scratch 'clone.log') -Raw
-            $kind='UNKNOWN'
-            if($raw -match '(?i)authentication failed|permission denied|repository not found|401 Unauthorized|403 Forbidden|certificate|checksum|security error'){$kind='ACCESS_OR_INTEGRITY'}
-            elseif($raw -match '(?i)early EOF|unexpected EOF|connection reset|connection refused|timed out|timeout|RPC failed|HTTP 50[234]|unable to access.*resolve host'){$kind='TRANSPORT'}
-            elseif($raw -match '(?i)disk full|no space left|filename too long|cannot create|unable to create|could not write|unable to checkout'){$kind='LOCAL_STORAGE'}
-            Write-Output "KM_PRIVATE_CLONE=FAIL kind=$kind"
-            throw 'KM_PRIVATE_CLONE_FAIL'
+          # This fixture consumes only k-messenger. Fetch the exact commit and
+          # trees first, then materialize only the admitted application path.
+          # Same native gh identity; credentials never persist in Git config.
+          $env:GH_PROMPT_DISABLED='1'
+          function SourceStep([string]$label,[string[]]$argv){
+            $sw=[Diagnostics.Stopwatch]::StartNew()
+            $log=Join-Path $scratch ($label+'.log')
+            & git @argv *> $log
+            $rc=$LASTEXITCODE;$sw.Stop()
+            if($rc -ne 0){
+              $raw=Get-Content -LiteralPath $log -Raw
+              $kind='UNKNOWN'
+              if($raw -match '(?i)authentication|permission denied|repository not found|401 Unauthorized|403 Forbidden|certificate|checksum|security error|could not read Username'){$kind='ACCESS_OR_INTEGRITY'}
+              elseif($raw -match '(?i)early EOF|unexpected EOF|connection reset|connection refused|timed out|timeout|RPC failed|HTTP 50[234]|could not resolve host|fetch-pack|unexpected disconnect'){$kind='TRANSPORT'}
+              elseif($raw -match '(?i)disk full|no space left|filename too long|cannot create|unable to create|could not write|unable to checkout'){$kind='LOCAL_STORAGE'}
+              Write-Output "$label=FAIL kind=$kind elapsed_ms=$($sw.ElapsedMilliseconds) exit=$rc"
+              throw 'KM_SCOPED_SOURCE_FAIL'
+            }
+            Write-Output "$label=PASS elapsed_ms=$($sw.ElapsedMilliseconds)"
           }
-          Write-Output 'KM_PRIVATE_CLONE=PASS'
+          SourceStep 'KM_SOURCE_INIT' @('init','--quiet',$root)
+          SourceStep 'KM_SOURCE_AUTOCRLF' @('-C',$root,'config','core.autocrlf','false')
+          SourceStep 'KM_SOURCE_ORIGIN' @('-C',$root,'remote','add','origin','https://github.com/Kboomllc/K-Terminal.git')
+          SourceStep 'KM_SOURCE_PROMISOR' @('-C',$root,'config','remote.origin.promisor','true')
+          SourceStep 'KM_SOURCE_FILTER' @('-C',$root,'config','remote.origin.partialclonefilter','blob:none')
+          $auth=@('-C',$root,'-c','credential.helper=','-c','credential.helper=!gh auth git-credential')
+          SourceStep 'KM_SOURCE_FETCH' ($auth+@('fetch','--quiet','--depth=1','--filter=blob:none','--no-tags','origin','refs/heads/feature/k-messenger'))
+          if((& git -C $root rev-parse FETCH_HEAD).Trim() -cne $want){throw 'KM_REF_DRIFT_OR_ACCESS'}
+          SourceStep 'KM_SOURCE_SPARSE' ($auth+@('sparse-checkout','set','--no-cone','/k-messenger/'))
+          SourceStep 'KM_SOURCE_CHECKOUT' ($auth+@('checkout','--quiet','--detach',$want))
+          if(@(& git -C $root ls-files -t -- k-messenger | Where-Object {$_ -cnotmatch '^H '}).Count){throw 'KM_SOURCE_SPARSE_INCOMPLETE'}
+          if(Test-Path -LiteralPath (Join-Path $root 'mobile-alerts')){throw 'KM_SOURCE_SPARSE_SCOPE'}
+          if(Test-Path -LiteralPath (Join-Path $root 'kaboom-core')){throw 'KM_SOURCE_SPARSE_SCOPE'}
+          Write-Output 'KM_SCOPED_SOURCE=PASS'
           if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne 'a08adf6dadd6e9807bf8a51a52bb67780c5ced14' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
           Write-Output 'KM_EXACT_SOURCE=PASS'
       - name: Checkout qualification harness only
