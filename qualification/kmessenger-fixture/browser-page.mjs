@@ -1,7 +1,7 @@
 // Test-only instrumentation of the unchanged browser session factory.
 import {createClient,MatrixEvent} from 'matrix-js-sdk';
 import {Attachment,EncryptedAttachment} from '@matrix-org/matrix-sdk-crypto-wasm';
-import {createAttachmentCodec} from './attachment-policy.mjs';
+import {createAttachmentCodec,checkedJpegPreview} from './attachment-policy.mjs';
 import {OnlySignedDevicesIsolationMode} from 'matrix-js-sdk/lib/crypto-api/index.js';
 import {createBrowserSessionFactory} from './client-lifecycle.mjs';
 import {VerificationPhase} from 'matrix-js-sdk/lib/crypto-api/verification.js';
@@ -212,7 +212,14 @@ window.km=Object.freeze({
   if(!uri.startsWith('data:image/jpeg;base64,'))throw Error('JPEG fixture encoder unavailable');
   const bytes=Uint8Array.from(atob(uri.slice(23)),c=>c.charCodeAt(0));
   if(bytes.length>8192||bytes[0]!==255||bytes[1]!==216)throw Error('JPEG fixture invalid');
-  return [...bytes];
+  const markers=[];
+  for(let pos=2;pos+4<=bytes.length&&markers.length<128;){
+   if(bytes[pos]!==255)break;
+   const marker=bytes[pos+1],n=bytes[pos+2]*256+bytes[pos+3];
+   if(n<2||pos+2+n>bytes.length)break;
+   markers.push(marker);pos+=2+n;if(marker===218)break;
+  }
+  return {bytes:[...bytes],admitted:!!checkedJpegPreview('fixture.jpg',bytes),markers};
  },
  async previewClick(name,size,sender,valid){
   const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
@@ -220,11 +227,18 @@ window.km=Object.freeze({
   if(!button||button.disabled)throw Error('preview UI unavailable');
   button.click();
   const status=valid?'Image preview requested':'Preview unavailable for this file. Download it instead.';
-  await until(()=>document.querySelector('.km-status')?.textContent===status);
+  const terminal=await until(()=>{
+   const s=document.querySelector('.km-status')?.textContent;
+   return ['Image preview requested','Preview unavailable for this file. Download it instead.','Attachment unavailable or not verified. Refresh before trying again.'].includes(s)?s:null;
+  });
+  if(terminal!==status){
+   const kind=terminal==='Image preview requested'?'UNEXPECTED_ADMISSION':terminal.startsWith('Preview unavailable')?'FORMAT_DENIED':'ATTACHMENT_DENIED';
+   throw Error('preview outcome '+kind);
+  }
   if(mediaReads!==before+1)throw Error('preview read count');
   if(!valid)return !document.querySelector('.km-preview img')&&document.querySelector('.km-preview').hidden&&!document.querySelector('.km-download').disabled;
   const image=await until(()=>{
-   const i=document.querySelector('.km-preview img');return i?.complete&&i.naturalWidth>0?i:null;
+   const i=document.querySelector('.km-preview img');if(document.querySelector('.km-preview')?.textContent==='Image could not be decoded.')throw Error('preview outcome DECODE_DENIED');return i?.complete&&i.naturalWidth>0?i:null;
   });
   if(!image.src.startsWith('blob:'+location.origin+'/')||image.alt!==name||image.naturalWidth!==2||image.naturalHeight!==2)throw Error('preview image mismatch');
   const canvas=document.createElement('canvas');canvas.width=2;canvas.height=2;

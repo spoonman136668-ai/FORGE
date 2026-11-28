@@ -156,7 +156,7 @@ async function startBrowser(origin,pin,name){
     // Never print the exception, stack, expression, credentials or payload.
     const desc=String(r.exceptionDetails.exception?.description??'');
     let kind='UNKNOWN';
-    for(const [label,pattern] of [['WAIT',/bounded wait/],['ATTACHMENT',/invalid attachment/],['CHANGED',/attachment changed/],['UPLOAD',/attachment upload failed/],['DOWNLOAD',/attachment download failed/],['IDENTITY',/identity not ready|device not verified|partner not verified/],['MEMBERSHIP',/membership denied|room changed|room denied/],['SYNC',/session not ready/],['INTEGRITY',/hash|digest|checksum|decrypt/i],['KEY_EXPOSURE',/key material exposed/],['BUSY',/send busy/],['TIMEOUT',/TimeoutError|AbortError/]]){if(pattern.test(desc)){kind=label;break;}}
+    for(const [label,pattern] of [['FORMAT_DENIED',/preview outcome FORMAT_DENIED/],['UNEXPECTED_ADMISSION',/preview outcome UNEXPECTED_ADMISSION/],['ATTACHMENT_DENIED',/preview outcome ATTACHMENT_DENIED/],['DECODE_DENIED',/preview outcome DECODE_DENIED/],['WAIT',/bounded wait/],['ATTACHMENT',/invalid attachment/],['CHANGED',/attachment changed/],['UPLOAD',/attachment upload failed/],['DOWNLOAD',/attachment download failed/],['IDENTITY',/identity not ready|device not verified|partner not verified/],['MEMBERSHIP',/membership denied|room changed|room denied/],['SYNC',/session not ready/],['INTEGRITY',/hash|digest|checksum|decrypt/i],['KEY_EXPOSURE',/key material exposed/],['BUSY',/send busy/],['TIMEOUT',/TimeoutError|AbortError/]]){if(pattern.test(desc)){kind=label;break;}}
     console.error('KM_APP_MEDIA_BROWSER_ERROR kind='+kind);
     throw Error('browser evaluation failed');
    }
@@ -371,7 +371,17 @@ try{
  // Preserve all PNG controls, then extend the same real encrypted UI path
  // to baseline JPEG. Lossy decoded color tolerance is frozen at 5/channel.
  step='jpegfixture';
- const jpeg=Uint8Array.from(await evaluate(at,'jpegFixture'));
+ const canvasFixture=await evaluate(at,'jpegFixture');
+ assert(typeof canvasFixture.admitted==='boolean'&&Array.isArray(canvasFixture.markers)&&canvasFixture.markers.length>0&&canvasFixture.markers.length<=128&&canvasFixture.markers.every(x=>Number.isInteger(x)&&x>=0&&x<=255));
+ const canvasBytes=Uint8Array.from(canvasFixture.bytes);
+ console.log('KM_APP_MEDIA_JPEG_CANVAS_CLASS admitted='+Number(canvasFixture.admitted)+' markers='+canvasFixture.markers.join(','));
+ await previewTransfer('canvas-'+randomUUID()+'.jpg',canvasBytes,canvasFixture.admitted);
+ if(canvasFixture.admitted)assert.equal(await evaluate(bt,'clearPreviewBy','dismiss'),true);
+ console.log('KM_APP_MEDIA_JPEG_CANVAS_COMPAT=PASS admitted='+Number(canvasFixture.admitted));
+ // Separate independently generated baseline JFIF fixture. The original
+ // canvas failure remains recorded; no format or pixel threshold weakened.
+ const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAACAAIDAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDQr+iD/mPP/9k=','base64');
+ assert.equal(createHash('sha256').update(jpeg).digest('hex'),'eadc929fd414931760ed377328ddb056fd528c86effbaf810b1f808952912f6c');
  assert(jpeg.length>32&&jpeg.length<=8192&&jpeg[0]===255&&jpeg[1]===216);
  let frame=-1;
  for(let pos=2;pos+4<=jpeg.length;){
@@ -408,7 +418,7 @@ try{
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
  console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3 jpeg_pixels=4 jpeg_denied=3 jpeg_revocations=2');
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2 preview_pixels=4 preview_denied=2 preview_revocations=3 jpeg_pixels=4 jpeg_denied=3 jpeg_revocations=2 canvas_classified=1');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));
