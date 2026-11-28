@@ -28,7 +28,16 @@ jobs:
           $remote=(& gh api 'repos/Kboomllc/K-Terminal/git/ref/heads/feature/k-messenger' --jq '.object.sha' 2>$null)
           if($LASTEXITCODE -ne 0 -or "$remote".Trim() -cne $want){throw 'KM_REF_DRIFT_OR_ACCESS'}
           & gh repo clone Kboomllc/K-Terminal $root -- -c core.autocrlf=false --quiet --depth 1 --single-branch --branch feature/k-messenger *> (Join-Path $scratch 'clone.log')
-          if($LASTEXITCODE -ne 0){throw 'KM_PRIVATE_CLONE_FAIL'}
+          if($LASTEXITCODE -ne 0){
+            $raw=Get-Content -LiteralPath (Join-Path $scratch 'clone.log') -Raw
+            $kind='UNKNOWN'
+            if($raw -match '(?i)authentication failed|permission denied|repository not found|401 Unauthorized|403 Forbidden|certificate|checksum|security error'){$kind='ACCESS_OR_INTEGRITY'}
+            elseif($raw -match '(?i)early EOF|unexpected EOF|connection reset|connection refused|timed out|timeout|RPC failed|HTTP 50[234]|unable to access.*resolve host'){$kind='TRANSPORT'}
+            elseif($raw -match '(?i)disk full|no space left|filename too long|cannot create|unable to create|could not write|unable to checkout'){$kind='LOCAL_STORAGE'}
+            Write-Output "KM_PRIVATE_CLONE=FAIL kind=$kind"
+            throw 'KM_PRIVATE_CLONE_FAIL'
+          }
+          Write-Output 'KM_PRIVATE_CLONE=PASS'
           if((& git -C $root rev-parse HEAD).Trim() -cne $want -or (& git -C $root rev-parse 'HEAD^{tree}').Trim() -cne 'a08adf6dadd6e9807bf8a51a52bb67780c5ced14' -or (& git -C $root rev-parse HEAD:kaboom-core).Trim() -cne 'bbd095b3c7e932db16fb22d1390d951fba96ad92' -or (& git -C $root rev-parse HEAD:mobile-alerts).Trim() -cne 'a0eabb2b25095d3c0f6ecaa671c46092cfe76df7' -or @(& git -C $root status --porcelain --untracked-files=all).Count){throw 'KM_CUSTODY_FAIL'}
           Write-Output 'KM_EXACT_SOURCE=PASS'
       - name: Checkout qualification harness only
