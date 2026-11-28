@@ -103,7 +103,23 @@ jobs:
           $esExe=Join-Path $scratch 'esbuild.exe'
           Push-Location $es
           try{
-            Check 'KM_ESBUILD_MODULES' 'go' @('mod','download')
+            # The prior run failed before any browser or application trial.
+            # Retry only a classified transient public module transport error,
+            # with the same pinned Go source, module sums and HTTPS registry.
+            for($attempt=1;$attempt -le 2;$attempt++){
+              $sw=[Diagnostics.Stopwatch]::StartNew()
+              $log=Join-Path $scratch ('esbuild-module-attempt-'+$attempt+'.log')
+              & go mod download *> $log
+              $rc=$LASTEXITCODE;$sw.Stop()
+              if($rc -eq 0){Write-Output "KM_ESBUILD_MODULES=PASS elapsed_ms=$($sw.ElapsedMilliseconds) attempt=$attempt";break}
+              $raw=Get-Content -LiteralPath $log -Raw
+              $kind='UNKNOWN'
+              if($raw -match '(?i)checksum mismatch|security error|verifying module|certificate|x509|tls handshake failure|authentication|401 Unauthorized|403 Forbidden|410 Gone|404 Not Found'){$kind='INTEGRITY_OR_POLICY'}
+              elseif($raw -match '(?i)connection reset|connection refused|unexpected EOF|i/o timeout|context deadline exceeded|TLS handshake timeout|no such host|temporary failure|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 Too Many Requests'){$kind='TRANSIENT_TRANSPORT'}
+              Write-Output "KM_ESBUILD_MODULES=FAIL elapsed_ms=$($sw.ElapsedMilliseconds) attempt=$attempt kind=$kind"
+              if($kind -cne 'TRANSIENT_TRANSPORT' -or $attempt -eq 2){throw 'KM_FIXTURE_MODULE_GATE_FAIL'}
+              Start-Sleep -Seconds 3
+            }
             Check 'KM_ESBUILD_VERIFY' 'go' @('mod','verify')
             Check 'KM_ESBUILD_BUILD' 'go' @('build','-mod=readonly','-trimpath','-o',$esExe,'./cmd/esbuild')
             if(@(& git status --porcelain --untracked-files=all).Count){throw 'KM_ESBUILD_SOURCE_DRIFT'}
