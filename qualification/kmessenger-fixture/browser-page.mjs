@@ -8,7 +8,7 @@ import {VerificationPhase} from 'matrix-js-sdk/lib/crypto-api/verification.js';
 import {mountConversation} from './conversation-view.mjs';
 import {preparePartnerClient} from './matrix-entry.mjs';
 let client,session,request,verifier,verification,view,mediaAudit,tamper;
-let uploadCount=0,tamperHits=0;
+let uploadCount=0,tamperHits=0,downloadAudit=null;
 const nativeFetch=fetch.bind(window);
 async function observedFetch(input,init){
  const u=new URL(input);
@@ -21,6 +21,21 @@ async function observedFetch(input,init){
   return response;
  }
  const response=await nativeFetch(input,init);
+ if(!tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
+  const length=response.headers.get('content-length'),encoding=response.headers.get('content-encoding');
+  const header=length===null?-1:/^\d{1,10}$/.test(length)?Number(length):-2;
+  const status=response.status;
+  const coding=encoding===null?'NONE':encoding==='gzip'?'GZIP':encoding==='br'?'BR':encoding==='deflate'?'DEFLATE':'OTHER';
+  const clone=response.clone();
+  // Observe only the bounded synthetic response; never modify the application
+  // response or publish its bytes, descriptor, credentials or digest.
+  downloadAudit=(async()=>{
+   const bytes=new Uint8Array(await clone.arrayBuffer());
+   if(bytes.length>65536)throw Error('fixture response bound');
+   const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(b=>b.toString(16).padStart(2,'0')).join('');
+   return {status,header,coding,size:bytes.length,digest};
+  })().catch(()=>({status,header,coding,size:-1,digest:''}));
+ }
  if(tamper&&u.pathname.startsWith('/_matrix/client/v1/media/download/')){
   if(response.status!==200)throw Error('missing tamper positive control');
   const bytes=new Uint8Array(await response.arrayBuffer());
@@ -178,10 +193,24 @@ window.km=Object.freeze({
   catch{return tamperHits===before+1;}
   finally{tamper=undefined;}
  },
- async appReceive(room,id){
-  const result=await session.readAttachment(room,id);
-  if(Object.keys(result).sort().join(',')!=='bytes,name')throw Error('key material exposed');
-  return {name:result.name,bytes:[...result.bytes]};
+ async appReceive(room,id,expectedDigest){
+  downloadAudit=null;
+  try{
+   const result=await session.readAttachment(room,id);
+   if(Object.keys(result).sort().join(',')!=='bytes,name')throw Error('key material exposed');
+   const audit=downloadAudit?await downloadAudit:null;
+   return {ok:true,name:result.name,bytes:[...result.bytes],wireMatch:audit?.digest===expectedDigest};
+  }catch(error){
+   const stack=String(error?.stack??'');
+   const frames=[];
+   for(const line of stack.split('\n')){
+    const loc=line.match(/\/app\.js:(\d+):(\d+)\)?$/);
+    if(loc&&frames.length<5)frames.push([Number(loc[1]),Number(loc[2])]);
+   }
+   const audit=downloadAudit?await downloadAudit:null;
+   return {ok:false,kind:error?.message==='invalid attachment'?'ATTACHMENT':error?.message==='attachment changed'?'CHANGED':error?.message==='attachment download failed'?'DOWNLOAD':'OTHER',
+    frames,status:audit?.status??0,header:audit?.header??-3,coding:audit?.coding??'NONE',size:audit?.size??-3,wireMatch:audit?.digest===expectedDigest};
+  }
  },
  async close(){session.close();return session.state()==='CLOSED';}
 });

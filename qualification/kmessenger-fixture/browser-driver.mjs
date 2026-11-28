@@ -2,7 +2,7 @@
 // Not the application trust/browser qualification. No raw tokens, keys or bodies logged.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {existsSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
@@ -268,13 +268,36 @@ try{
   assert.deepEqual(await evaluate(to,'mediaRoutes',path),[401,404,404]);
   step='waitmedia';
   await evaluate(to,'waitMedia',room,sent.id);
+  const digest=createHash('sha256').update(cipher).digest('hex');
+  async function receive(){
+   const received=await evaluate(to,'appReceive',room,sent.id,digest);
+   if(!received.ok){
+    assert(['ATTACHMENT','CHANGED','DOWNLOAD','OTHER'].includes(received.kind));
+    assert(['NONE','GZIP','BR','DEFLATE','OTHER'].includes(received.coding));
+    for(const n of [received.status,received.header,received.size])assert(Number.isSafeInteger(n));
+    console.error('KM_APP_MEDIA_RECEIVE_DIAG kind='+received.kind+' status='+received.status+' header='+received.header+' size='+received.size+' coding='+received.coding+' wire_match='+Number(received.wireMatch===true));
+    const lines=readFileSync(join(process.cwd(),'public','app.js'),'utf8').split('\n');
+    // Log only numeric bundle coordinates and static classification, not code or exception text.
+    for(const [line,column] of received.frames??[]){
+     if(!Number.isSafeInteger(line)||!Number.isSafeInteger(column)||line<1||line>lines.length||column<1)continue;
+     const source=lines[line-1];
+     let code='OTHER';
+     for(const [label,pattern] of [['LENGTH_HEADER',/length !== null/],['STREAM_CHUNK',/value.length > max - total/],['DOWNLOAD_LENGTH',/bytes.length !== size/],['CODEC_LENGTH',/result.length !== size/],['DESCRIPTOR',/checkedDescriptor|file\.key|file\.url/],['ELIGIBILITY',/eligible\(\)/],['SHIELD',/shieldColour/],['CONTENT',/c\?\.msgtype|c\.info|checkedFileName/],['BOUNDED_BYTES',/boundedBytes/],['DECRYPT',/decrypt\(/],['ROOM',/checkRoom|descriptor\(\)/]]){if(pattern.test(source)){code=label;break;}}
+     console.error('KM_APP_MEDIA_RECEIVE_FRAME line='+line+' column='+column+' code='+code);
+    }
+    throw Error('application receive validation failed');
+   }
+   assert.equal(received.wireMatch,true,'HTTPS ciphertext differs from uploaded bytes');
+   assert.equal(received.name,name);assert.deepEqual(Uint8Array.from(received.bytes),bytes);
+  }
+  // Extra positive before the frozen corruption controls; the original
+  // positive after both negatives remains mandatory.
+  step='positivebefore';await receive();
   step='flip';
   assert.equal(await evaluate(to,'appTamper',room,sent.id,'flip'),true);
   step='truncate';
   assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate'),true);
-  step='receive';
-  const received=await evaluate(to,'appReceive',room,sent.id);
-  assert.equal(received.name,name);assert.deepEqual(Uint8Array.from(received.bytes),bytes);
+  step='receive';await receive();
  }
  await transfer(at,bt,a,b,1024);console.log('KM_APP_MEDIA_FORWARD=PASS bytes=1024');
  await transfer(bt,at,b,a,65536);console.log('KM_APP_MEDIA_REVERSE=PASS bytes=65536');
