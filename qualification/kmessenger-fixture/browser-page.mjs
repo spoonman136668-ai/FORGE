@@ -171,6 +171,36 @@ window.km=Object.freeze({
   try{await session.sendAttachment(room,'denied.bin',new Uint8Array([1]));return false;}
   catch(e){return e?.message===expected&&uploadCount===before;}
  },
+ async uiFileSend(room,name,bytes){
+  const input=document.querySelector('.km-file'),button=document.querySelector('.km-attach');
+  if(!input||!button||input.disabled)throw Error('file UI unavailable');
+  const before=uploadCount;
+  const transfer=new DataTransfer();
+  transfer.items.add(new File([Uint8Array.from(bytes)],name,{type:'application/octet-stream'}));
+  input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+  if(button.disabled||uploadCount!==before)throw Error('file selection failed');
+  mediaAudit=undefined;button.click();
+  await until(()=>document.querySelector('.km-status')?.textContent==='Attachment submitted to server; delivery not confirmed');
+  if(input.files.length||!mediaAudit||uploadCount!==before+1)throw Error('file submit outcome');
+  const rows=await until(async()=>{const a=await session.readAttachmentHistory(room,50);return a.find(x=>x.name===name&&x.size===bytes.length);});
+  const result={id:rows.id,uploads:uploadCount-before,...mediaAudit};mediaAudit=undefined;return result;
+ },
+ async uiFileRow(name,size,sender){
+  const refresh=[...document.querySelectorAll('.km-actions button')].find(b=>b.textContent==='Refresh');
+  if(!refresh||refresh.disabled)return false;
+  refresh.click();await until(()=>!refresh.disabled);
+  const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
+  if(document.querySelector('.km-timeline img,.km-timeline video,.km-timeline iframe,.km-timeline a'))throw Error('unexpected inline attachment');
+  return !!row?.querySelector('.km-download')&&!row.querySelector('.km-download').disabled;
+ },
+ async uiFileDownload(name,size,sender){
+  const row=[...document.querySelectorAll('.km-message')].find(n=>n.querySelector('strong')?.textContent===sender&&n.querySelector('.km-file-name')?.textContent===name+' ('+size+' bytes)');
+  const button=row?.querySelector('.km-download');
+  if(!button||button.disabled)throw Error('download UI unavailable');
+  button.click();
+  await until(()=>document.querySelector('.km-status')?.textContent==='Download requested; check your browser');
+  return true;
+ },
  async appSend(room,name,bytes){
   const before=uploadCount;mediaAudit=undefined;
   const sent=await session.sendAttachment(room,name,Uint8Array.from(bytes));

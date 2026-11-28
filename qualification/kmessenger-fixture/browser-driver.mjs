@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash,createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
-import {existsSync,unlinkSync} from 'node:fs';
+import {existsSync,unlinkSync,mkdirSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {once} from 'node:events';
 const port=Number(process.env.KM_FIXTURE_PORT);
@@ -139,6 +139,9 @@ async function startBrowser(origin,pin,name){
   pending.set(n,{resolve,reject,timer});
   try{ws.send(JSON.stringify({id:n,method,params,...(sessionId?{sessionId}:{})}));}catch{clearTimeout(timer);pending.delete(n);reject(Error('CDP send failed'));}
  });
+ const downloadPath=join(scratch,'downloads-'+name);
+ mkdirSync(downloadPath);
+ await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath,eventsEnabled:true});
  async function page(){
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
@@ -161,7 +164,7 @@ async function startBrowser(origin,pin,name){
   for(let i=0;i<100;i++){if(await evaluate('Boolean(window.km)',15000))return {evaluate,close:()=>call('Target.closeTarget',{targetId})};await wait(150);}
   throw Error('browser bundle not ready');
  }
- return {p,page,async close({allowFixtureRecovery=false}={}){
+ return {p,page,downloadPath,async close({allowFixtureRecovery=false}={}){
    try{await call('Browser.close',{},undefined,10000);}catch{}
    if(p.exitCode===null&&p.signalCode===null)await Promise.race([once(p,'exit'),wait(10000)]);
    const disposition=await profileClosed(name,allowFixtureRecovery);
@@ -249,7 +252,7 @@ try{
   step='appsend';
   const marker='KM_APP_MEDIA_'+randomUUID(),name=marker+'.bin';
   const bytes=Uint8Array.from(randomBytes(size));bytes.set(new TextEncoder().encode(marker));
-  const sent=await evaluate(from,'appSend',room,name,[...bytes]);
+  const sent=await evaluate(from,'uiFileSend',room,name,[...bytes]);
   assert(sent.id?.startsWith('$'));assert.equal(sent.uploads,1);
   const cipher=Uint8Array.from(sent.cipher);
   assert.equal(cipher.length,size);assert.notDeepEqual(cipher,bytes);
@@ -301,6 +304,22 @@ try{
   step='truncate';await wait(650);
   assert.equal(await evaluate(to,'appTamper',room,sent.id,'truncate',size,digest),true);
   step='receive';await wait(650);await receive();
+  step='uirow';
+  await until('uirow',()=>evaluate(to,'uiFileRow',name,size,sender.user));
+  const directory=receiver===a?ab.downloadPath:bb.downloadPath;
+  assert.deepEqual(readdirSync(directory),[]);
+  step='uidownload';await wait(650);
+  assert.equal(await evaluate(to,'uiFileDownload',name,size,sender.user),true);
+  const saved=await until('uidownloadfile',()=>{
+   const entries=readdirSync(directory);
+   if(entries.length!==1||entries[0]!==name)return false;
+   const data=readFileSync(join(directory,name));
+   return data.length===size?data:null;
+  });
+  assert.deepEqual(Uint8Array.from(saved),bytes);
+  unlinkSync(join(directory,name));
+  assert.deepEqual(readdirSync(directory),[]);
+  console.log('KM_APP_MEDIA_UI_DOWNLOAD=PASS bytes='+size);
   if(size===1024){
    step='rateprobe';
    const probe=await evaluate(to,'rateProbe',path,receiver.token,digest);
@@ -320,7 +339,7 @@ try{
  try{await at.close();}catch{}try{await bt.close();}catch{}
  const finalA=await ab.close({allowFixtureRecovery:true}),finalB=await bb.close({allowFixtureRecovery:true});
  console.log('KM_APP_MEDIA_PROFILES_CLOSED=PASS modes='+finalA+','+finalB);
- console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1');
+ console.log('KM_APP_MEDIA_POLICY=PASS directions=2 tamper_denied=4 route_denied=6 outsider_event_denied=2 masked_limit_confirmed=1 ui_downloads=2');
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));
