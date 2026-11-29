@@ -15,9 +15,9 @@ const secret=readFileSync(process.env.KM_FIXTURE_SECRET,'utf8').trim();
 assert(/^[a-f0-9]{64}$/.test(secret));
 const clients=[];
 let sends=0;
-let stage='boot',step='entry',lastHttp=0,expectedHttp=0;
+let stage='boot',step='entry',lastHttp=0,expectedHttp=0,lastHttpCode='NONE';
 async function req(method,path,token,body,expected=200){
-  lastHttp=0;expectedHttp=expected;
+  lastHttp=0;expectedHttp=expected;lastHttpCode='NONE';
   assert(path.startsWith('/')&&!path.startsWith('//'));
   const url=new URL(path,base);
   assert.equal(url.origin,base);
@@ -26,6 +26,9 @@ async function req(method,path,token,body,expected=200){
     ...(body!==undefined?{body:JSON.stringify(body)}:{})});
   lastHttp=res.status;
   const json=await res.json();
+  // Classify only known protocol codes; never emit a response body or identifier.
+  const code=json?.errcode;
+  lastHttpCode=typeof code==='string'&&['M_LIMIT_EXCEEDED','M_NOT_FOUND','M_FORBIDDEN','M_UNKNOWN_TOKEN','M_MISSING_TOKEN','M_UNAUTHORIZED','M_UNKNOWN','M_BAD_JSON'].includes(code)?code:(code===undefined?'NONE':'OTHER');
   assert.equal(res.status,expected,'unexpected HTTP status '+res.status);
   return json;
 }
@@ -424,6 +427,8 @@ try{
 }catch(error){
  const loc=String(error?.stack??'').match(/browser-driver\.mjs:(\d+):(\d+)/);
  console.error('KM_BROWSER_FAILURE stage='+stage+' step='+step+' line='+(loc?.[1]??'0')+' kind='+String(error?.name??'Error').replace(/[^A-Za-z0-9_]/g,'').slice(0,40));
+ // Only report a mismatched request, never stale successful HTTP observations.
+ if(lastHttp!==0&&lastHttp!==expectedHttp)console.error('KM_BROWSER_HTTP_MISMATCH actual='+lastHttp+' expected='+expectedHttp+' code='+lastHttpCode);
  process.exitCode=1;
 }finally{
  try{for(const name of profiles){custody('cleanup',0,name);assert.equal(custody('count',0,name),'0');}await stop(proxy);console.log('KM_BROWSER_PROCESSES_STOPPED=PASS');}catch{process.exitCode=1;console.error('KM_BROWSER_CLEANUP_FAIL');}
