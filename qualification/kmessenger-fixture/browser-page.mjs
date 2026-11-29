@@ -9,6 +9,7 @@ import {mountConversation} from './conversation-view.mjs';
 import {preparePartnerClient} from './matrix-entry.mjs';
 let client,session,request,verifier,verification,view,mediaAudit,tamper;
 let uploadCount=0,tamperHits=0,downloadAudit=null,tamperExpected=null;
+let textAck=null,textSends=0;
 const nativeFetch=fetch.bind(window);
 let mediaReads=0;
 const revoked=new Set();
@@ -107,16 +108,21 @@ window.km=Object.freeze({
  async trusted(user){await until(async()=>{const s=await client.getCrypto().getUserVerificationStatus(user);return s.isCrossSigningVerified()&&!s.needsUserApproval;});return true;},
  async history(room){return session.readTextHistory(room,50);},
  async mount(room){
-  view=mountConversation(document.body,{session,rooms:[{roomId:room,label:'Synthetic partner'}]});
+  // Observe the unchanged application session's send result, not a guessed timeline ID.
+  const observedSession={...session,async sendText(...args){textSends++;const response=await session.sendText(...args);textAck=response?.event_id;return response;}};
+  view=mountConversation(document.body,{session:observedSession,rooms:[{roomId:room,label:'Synthetic partner'}]});
   const select=document.querySelector('.km-select');select.value=room;select.dispatchEvent(new Event('change'));
   await until(()=>document.querySelector('.km-primary')?.disabled===false);return true;
  },
  async uiSubmit(marker){
   const draft=document.querySelector('.km-draft'),send=document.querySelector('.km-primary');
   if(!draft||send?.disabled)throw Error('UI not ready');
+  const before=textSends;textAck=null;
   draft.value=marker;send.click();
   await until(()=>document.querySelector('.km-status')?.textContent==='Submitted to server; delivery not confirmed');
-  if(draft.value!=='')throw Error('draft not cleared');return true;
+  if(draft.value!=='')throw Error('draft not cleared');
+  if(textSends!==before+1||typeof textAck!=='string'||!textAck.startsWith('$')||textAck.length>255)throw Error('single server acknowledgement missing');
+  return textAck;
  },
  async uiHas(marker,sender){
   const refresh=[...document.querySelectorAll('.km-actions button')].find(b=>b.textContent==='Refresh');

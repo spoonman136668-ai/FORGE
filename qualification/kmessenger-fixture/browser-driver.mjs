@@ -199,21 +199,31 @@ async function verify(at,bt,a,b){
 }
 async function exchange(at,bt,a,b,e,room,marker){
  step='submit';
- await evaluate(at,'uiSubmit',marker);
+ const ack=await evaluate(at,'uiSubmit',marker);
+ assert(typeof ack==='string'&&ack.startsWith('$')&&ack.length<=255);
+ let localMismatch=false;
  const row=await until('senderhistory',async()=>{
   const rows=await evaluate(at,'history',room);
-  return rows.find(r=>r.body===marker&&r.sender===a.user);
+  if(rows.some(r=>r.body===marker&&r.sender===a.user&&r.id!==ack))localMismatch=true;
+  return rows.find(r=>r.body===marker&&r.sender===a.user&&r.id===ack);
  });
- step='serverevent';
- const raw=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(row.id),a.token);
- assert.equal(raw.type,'m.room.encrypted');assert(!JSON.stringify(raw).includes(marker));
- const denied=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(row.id),e.token,undefined,404);
- assert.equal(denied.errcode,'M_NOT_FOUND');assert.deepEqual(Object.keys(denied).sort(),['errcode','error']);
+ assert.equal(row.id,ack);
+ console.log('KM_APP_MEDIA_TEXT_ACK=PASS local_mismatch='+Number(localMismatch));
+ // Observe the independently synchronized receiver before probing the server.
+ // This is a bounded read-only condition, not a send or HTTP assertion retry.
  if(bt){
-  step='receiverui';
+  await until('receiverhistory',async()=>{
+   const rows=await evaluate(bt,'history',room);
+   return rows.find(r=>r.id===ack&&r.body===marker&&r.sender===a.user);
+  });
   await until('receiverui',()=>evaluate(bt,'uiHas',marker,a.user));
  }
- return row.id;
+ step='serverevent';
+ const raw=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(ack),a.token);
+ assert.equal(raw.type,'m.room.encrypted');assert(!JSON.stringify(raw).includes(marker));
+ const denied=await req('GET',p+'/rooms/'+enc(room)+'/event/'+enc(ack),e.token,undefined,404);
+ assert.equal(denied.errcode,'M_NOT_FOUND');assert.deepEqual(Object.keys(denied).sort(),['errcode','error']);
+ return ack;
 }
 try{
  stage='accounts';
